@@ -1,0 +1,97 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+
+		<!-- ===================================================== -->
+		<!-- APPLICATION -->
+		<!-- ===================================================== -->
+
+		<OutputType>WinExe</OutputType>
+
+		<TargetFramework>net10.0-windows</TargetFramework>
+
+		<Nullable>enable</Nullable>
+
+		<ImplicitUsings>enable</ImplicitUsings>
+
+		<UseWPF>true</UseWPF>
+
+
+		<!-- ===================================================== -->
+		<!-- APPLICATION ICON -->
+		<!-- ===================================================== -->
+
+		<ApplicationIcon>ThomasMart.ico</ApplicationIcon>
+
+
+		<!-- ===================================================== -->
+		<!-- PLATFORM -->
+		<!-- ===================================================== -->
+
+		<Platforms>AnyCPU;x64</Platforms>
+
+
+		<!-- ===================================================== -->
+		<!-- APPLICATION INFORMATION -->
+		<!-- ===================================================== -->
+
+		<AssemblyName>ThomasMart Sync</AssemblyName>
+
+		<RootNamespace>Tommart_windows</RootNamespace>
+
+		<ApplicationTitle>ThomasMart Sync</ApplicationTitle>
+
+		<Product>ThomasMart Sync</Product>
+
+		<Company>Thomas Mart</Company>
+
+		<Version>1.0.0</Version>
+
+		<AssemblyVersion>1.0.0.0</AssemblyVersion>
+
+		<FileVersion>1.0.0.0</FileVersion>
+
+	</PropertyGroup>
+
+
+	<!-- ========================================================= -->
+	<!-- FIREBASE SERVICE ACCOUNT -->
+	<!-- KEEPING YOUR EXISTING FILE -->
+	<!-- ========================================================= -->
+
+	<ItemGroup>
+
+		<None Remove="Firebase\serviceAccount.json" />
+
+		<Content Include="Firebase\serviceAccount.json">
+
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+
+			<CopyToPublishDirectory>Always</CopyToPublishDirectory>
+
+		</Content>
+
+	</ItemGroup>
+
+
+	<!-- ========================================================= -->
+	<!-- NUGET PACKAGES -->
+	<!-- ========================================================= -->
+
+	<ItemGroup>
+
+		<PackageReference
+			Include="FirebaseAdmin"
+			Version="3.6.0" />
+
+		<PackageReference
+			Include="Google.Cloud.Firestore"
+			Version="4.4.0" />
+
+		<PackageReference
+			Include="Microsoft.Data.SqlClient"
+			Version="7.0.3" />
+
+	</ItemGroup>
+
+</Project>
