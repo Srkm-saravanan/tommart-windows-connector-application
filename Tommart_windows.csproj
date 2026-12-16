@@ -60,17 +60,17 @@
 	<!-- ========================================================= -->
 
 	<ItemGroup>
-
-		<None Remove="Firebase\serviceAccount.json" />
-
-		<Content Include="Firebase\serviceAccount.json">
-
+		<Compile Remove="src\**;tests\**;Models\ProductModel.cs;Models\ActivityLogModel.cs;Services\SynchronizationResult.cs" />
+		<EmbeddedResource Remove="src\**;tests\**" />
+		<None Remove="src\**;tests\**;Firebase\serviceAccount.json" />
+		<Content Include="Firebase\serviceAccount.json" Condition="Exists('Firebase\serviceAccount.json')">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-
-			<CopyToPublishDirectory>Always</CopyToPublishDirectory>
-
+			<CopyToPublishDirectory>Never</CopyToPublishDirectory>
 		</Content>
+	</ItemGroup>
 
+	<ItemGroup>
+		<ProjectReference Include="src\Tommart.Sync.Core\Tommart.Sync.Core.csproj" />
 	</ItemGroup>
 
 

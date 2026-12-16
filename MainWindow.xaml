@@ -160,12 +160,14 @@
                                 VerticalAlignment="Center"
                                 Margin="0,0,10,0">
 
-                        <Ellipse Width="8"
+                        <Ellipse x:Name="TopStatusDot"
+                                 Width="8"
                                  Height="8"
-                                 Fill="{StaticResource SuccessBrush}"
+                                 Fill="{StaticResource WarningBrush}"
                                  Margin="0,0,8,0"/>
 
-                        <TextBlock Text="System Ready"
+                        <TextBlock x:Name="TopStatusText"
+                                   Text="Initializing..."
                                    FontSize="13"
                                    Foreground="{StaticResource SecondaryTextBrush}"
                                    VerticalAlignment="Center"
@@ -547,11 +549,29 @@
 
                                 <StackPanel HorizontalAlignment="Right">
 
-                                    <Button Content="Sync Now"
+                                    <Button x:Name="SyncNowButton"
+                                            Content="Sync Now (Dry-Run)"
+                                            MinWidth="190"
+                                            Padding="22,12"
+                                            FontSize="14"
                                             Style="{StaticResource PrimaryButton}"
                                             Click="SyncNow_Click"/>
 
-                                    <Border Margin="0,10,0,0"
+                                    <Border Margin="0,8,0,0"
+                                            Padding="10,5"
+                                            Background="#2A2414"
+                                            BorderBrush="#59471B"
+                                            BorderThickness="1"
+                                            CornerRadius="7">
+                                        <TextBlock x:Name="SyncModeBadgeText"
+                                                   Text="MODE: DRY-RUN (NO WRITES)"
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource WarningBrush}"
+                                                   HorizontalAlignment="Center"/>
+                                    </Border>
+
+                                    <Border Margin="0,8,0,0"
                                             Padding="10,7"
                                             Background="{StaticResource CardBrush}"
                                             BorderBrush="{StaticResource BorderBrush}"
@@ -662,28 +682,32 @@
                                                     HorizontalAlignment="Right"
                                                     Margin="30,4,0,0">
 
-                                            <Ellipse Width="8"
+                                            <Ellipse x:Name="SqlStatusDot"
+                                                     Width="8"
                                                      Height="8"
-                                                     Fill="{StaticResource SuccessBrush}"
+                                                     Fill="{StaticResource WarningBrush}"
                                                      Margin="0,0,7,0"/>
 
-                                            <TextBlock Text="Connected"
+                                            <TextBlock x:Name="SqlStatusText"
+                                                       Text="Checking"
                                                        FontSize="12"
-                                                       Foreground="{StaticResource SuccessBrush}"/>
+                                                       Foreground="{StaticResource WarningBrush}"/>
 
                                         </StackPanel>
 
                                     </StackPanel>
 
 
-                                    <TextBlock Grid.Row="1"
+                                    <TextBlock x:Name="SqlDbNameText"
+                                               Grid.Row="1"
                                                Text="THOMAS_TRADERS"
                                                FontSize="20"
                                                FontWeight="SemiBold"
                                                Margin="0,28,0,0"/>
 
-                                    <TextBlock Grid.Row="2"
-                                               Text="Last checked just now"
+                                    <TextBlock x:Name="SqlCheckedText"
+                                               Grid.Row="2"
+                                               Text="Not checked yet"
                                                FontSize="12"
                                                Foreground="{StaticResource MutedTextBrush}"
                                                Margin="0,6,0,0"/>
@@ -747,29 +771,34 @@
                                                     HorizontalAlignment="Right"
                                                     Margin="30,4,0,0">
 
-                                            <Ellipse Width="8"
+                                            <Ellipse x:Name="CloudStatusDot"
+                                                     Width="8"
                                                      Height="8"
-                                                     Fill="{StaticResource SuccessBrush}"
+                                                     Fill="{StaticResource WarningBrush}"
                                                      Margin="0,0,7,0"/>
 
-                                            <TextBlock Text="Connected"
+                                            <TextBlock x:Name="CloudStatusText"
+                                                       Text="Not connected"
                                                        FontSize="12"
-                                                       Foreground="{StaticResource SuccessBrush}"/>
+                                                       Foreground="{StaticResource WarningBrush}"/>
 
                                         </StackPanel>
 
                                     </StackPanel>
 
 
-                                    <TextBlock Grid.Row="1"
+                                    <TextBlock x:Name="CloudTargetText"
+                                               Grid.Row="1"
                                                Text="THOMAS MART CLOUD"
                                                FontSize="20"
                                                FontWeight="SemiBold"
                                                Margin="0,28,0,0"/>
 
-                                    <TextBlock Grid.Row="2"
-                                               Text="Realtime connection ready"
+                                    <TextBlock x:Name="CloudSubStatusText"
+                                               Grid.Row="2"
+                                               Text="Checking isolation boundary..."
                                                FontSize="12"
+                                               TextTrimming="CharacterEllipsis"
                                                Foreground="{StaticResource MutedTextBrush}"
                                                Margin="0,6,0,0"/>
 
@@ -832,29 +861,34 @@
                                                     HorizontalAlignment="Right"
                                                     Margin="30,4,0,0">
 
-                                            <Ellipse Width="8"
+                                            <Ellipse x:Name="SyncEngineBadgeDot"
+                                                     Width="8"
                                                      Height="8"
-                                                     Fill="{StaticResource SuccessBrush}"
+                                                     Fill="{StaticResource WarningBrush}"
                                                      Margin="0,0,7,0"/>
 
-                                            <TextBlock Text="Ready"
+                                            <TextBlock x:Name="SyncEngineBadgeText"
+                                                       Text="Dry-Run"
                                                        FontSize="12"
-                                                       Foreground="{StaticResource SuccessBrush}"/>
+                                                       Foreground="{StaticResource WarningBrush}"/>
 
                                         </StackPanel>
 
                                     </StackPanel>
 
 
-                                    <TextBlock Grid.Row="1"
-                                               Text="WAITING"
+                                    <TextBlock x:Name="SyncEngineStatusText"
+                                               Grid.Row="1"
+                                               Text="DRY-RUN READY"
                                                FontSize="20"
                                                FontWeight="SemiBold"
                                                Margin="0,28,0,0"/>
 
-                                    <TextBlock Grid.Row="2"
-                                               Text="No synchronization engine yet"
+                                    <TextBlock x:Name="SyncEngineDetailText"
+                                               Grid.Row="2"
+                                               Text="Last sync: Never"
                                                FontSize="12"
+                                               TextTrimming="CharacterEllipsis"
                                                Foreground="{StaticResource MutedTextBrush}"
                                                Margin="0,6,0,0"/>
 
@@ -897,12 +931,13 @@
                                                FontSize="11"
                                                Foreground="{StaticResource SecondaryTextBrush}"/>
 
-                                    <TextBlock Text="0"
+                                    <TextBlock x:Name="SqlToCloudCountText"
+                                               Text="0"
                                                FontSize="28"
                                                FontWeight="SemiBold"
                                                Margin="0,10,0,0"/>
 
-                                    <TextBlock Text="Synced today"
+                                    <TextBlock Text="Last sync run"
                                                FontSize="12"
                                                Foreground="{StaticResource MutedTextBrush}"
                                                Margin="0,3,0,0"/>
@@ -926,12 +961,13 @@
                                                FontSize="11"
                                                Foreground="{StaticResource SecondaryTextBrush}"/>
 
-                                    <TextBlock Text="0"
+                                    <TextBlock x:Name="CloudToSqlCountText"
+                                               Text="0"
                                                FontSize="28"
                                                FontWeight="SemiBold"
                                                Margin="0,10,0,0"/>
 
-                                    <TextBlock Text="Synced today"
+                                    <TextBlock Text="Last sync run"
                                                FontSize="12"
                                                Foreground="{StaticResource MutedTextBrush}"
                                                Margin="0,3,0,0"/>
@@ -951,16 +987,17 @@
 
                                 <StackPanel>
 
-                                    <TextBlock Text="SUCCESSFUL"
+                                    <TextBlock Text="BASELINED PRODUCTS"
                                                FontSize="11"
                                                Foreground="{StaticResource SecondaryTextBrush}"/>
 
-                                    <TextBlock Text="0"
+                                    <TextBlock x:Name="SuccessfulOpsCountText"
+                                               Text="0"
                                                FontSize="28"
                                                FontWeight="SemiBold"
                                                Margin="0,10,0,0"/>
 
-                                    <TextBlock Text="Completed operations"
+                                    <TextBlock Text="Tracked in checkpoint"
                                                FontSize="12"
                                                Foreground="{StaticResource MutedTextBrush}"
                                                Margin="0,3,0,0"/>
@@ -980,16 +1017,18 @@
 
                                 <StackPanel>
 
-                                    <TextBlock Text="PENDING"
+                                    <TextBlock Text="QUARANTINED / SKIPPED"
                                                FontSize="11"
                                                Foreground="{StaticResource SecondaryTextBrush}"/>
 
-                                    <TextBlock Text="0"
+                                    <TextBlock x:Name="PendingOrSkippedCountText"
+                                               Text="0"
                                                FontSize="28"
                                                FontWeight="SemiBold"
                                                Margin="0,10,0,0"/>
 
-                                    <TextBlock Text="Waiting operations"
+                                    <TextBlock x:Name="PendingOrSkippedLabelText"
+                                               Text="Needs review or guarded"
                                                FontSize="12"
                                                Foreground="{StaticResource MutedTextBrush}"
                                                Margin="0,3,0,0"/>
@@ -1054,6 +1093,7 @@
 
                                         <Button Content="View all"
                                                 Style="{StaticResource ActionButton}"
+                                                Click="Logs_Click"
                                                 HorizontalAlignment="Right"/>
 
                                     </Grid>
@@ -1099,19 +1139,23 @@
                                                 <StackPanel Grid.Column="1"
                                                             Margin="12,0,0,0">
 
-                                                    <TextBlock Text="System initialized"
+                                                    <TextBlock x:Name="RecentActivity1Title"
+                                                               Text="System initialized"
                                                                FontSize="13"
                                                                FontWeight="SemiBold"/>
 
-                                                    <TextBlock Text="Waiting for database configuration"
+                                                    <TextBlock x:Name="RecentActivity1Detail"
+                                                               Text="Waiting for database check"
                                                                FontSize="11"
+                                                               TextTrimming="CharacterEllipsis"
                                                                Foreground="{StaticResource MutedTextBrush}"
                                                                Margin="0,3,0,0"/>
 
                                                 </StackPanel>
 
 
-                                                <TextBlock Grid.Column="2"
+                                                <TextBlock x:Name="RecentActivity1Time"
+                                                           Grid.Column="2"
                                                            Text="Now"
                                                            FontSize="11"
                                                            Foreground="{StaticResource MutedTextBrush}"
@@ -1158,19 +1202,23 @@
                                                 <StackPanel Grid.Column="1"
                                                             Margin="12,0,0,0">
 
-                                                    <TextBlock Text="Sync engine"
+                                                    <TextBlock x:Name="RecentActivity2Title"
+                                                               Text="Sync engine"
                                                                FontSize="13"
                                                                FontWeight="SemiBold"/>
 
-                                                    <TextBlock Text="Synchronization is not configured yet"
+                                                    <TextBlock x:Name="RecentActivity2Detail"
+                                                               Text="Safe Dry-Run mode ready"
                                                                FontSize="11"
+                                                               TextTrimming="CharacterEllipsis"
                                                                Foreground="{StaticResource MutedTextBrush}"
                                                                Margin="0,3,0,0"/>
 
                                                 </StackPanel>
 
 
-                                                <TextBlock Grid.Column="2"
+                                                <TextBlock x:Name="RecentActivity2Time"
+                                                           Grid.Column="2"
                                                            Text="—"
                                                            FontSize="11"
                                                            Foreground="{StaticResource MutedTextBrush}"
@@ -1217,19 +1265,23 @@
                                                 <StackPanel Grid.Column="1"
                                                             Margin="12,0,0,0">
 
-                                                    <TextBlock Text="Phase 1"
+                                                    <TextBlock x:Name="RecentActivity3Title"
+                                                               Text="Safety foundation"
                                                                FontSize="13"
                                                                FontWeight="SemiBold"/>
 
-                                                    <TextBlock Text="Desktop interface setup"
+                                                    <TextBlock x:Name="RecentActivity3Detail"
+                                                               Text="Hard deletes &amp; stock mutations disabled"
                                                                FontSize="11"
+                                                               TextTrimming="CharacterEllipsis"
                                                                Foreground="{StaticResource MutedTextBrush}"
                                                                Margin="0,3,0,0"/>
 
                                                 </StackPanel>
 
 
-                                                <TextBlock Grid.Column="2"
+                                                <TextBlock x:Name="RecentActivity3Time"
+                                                           Grid.Column="2"
                                                            Text="Ready"
                                                            FontSize="11"
                                                            Foreground="{StaticResource SuccessBrush}"
@@ -1273,9 +1325,10 @@
                                         <TextBlock Text="SQL Server"
                                                    FontSize="13"/>
 
-                                        <TextBlock Text="Connected"
+                                        <TextBlock x:Name="HealthSqlStatusText"
+                                                   Text="Checking"
                                                    HorizontalAlignment="Right"
-                                                   Foreground="{StaticResource SuccessBrush}"
+                                                   Foreground="{StaticResource WarningBrush}"
                                                    FontSize="12"/>
 
                                     </Grid>
@@ -1286,7 +1339,8 @@
                                         <TextBlock Text="Firestore"
                                                    FontSize="13"/>
 
-                                        <TextBlock Text="Not configured"
+                                        <TextBlock x:Name="HealthCloudStatusText"
+                                                   Text="Not configured"
                                                    HorizontalAlignment="Right"
                                                    Foreground="{StaticResource WarningBrush}"
                                                    FontSize="12"/>
@@ -1299,7 +1353,8 @@
                                         <TextBlock Text="Billing system"
                                                    FontSize="13"/>
 
-                                        <TextBlock Text="Pending"
+                                        <TextBlock x:Name="HealthBillingStatusText"
+                                                   Text="Independent (Not Integrated)"
                                                    HorizontalAlignment="Right"
                                                    Foreground="{StaticResource SecondaryTextBrush}"
                                                    FontSize="12"/>
@@ -1312,11 +1367,13 @@
                                             Margin="0,24,0,20"/>
 
 
-                                    <TextBlock Text="Next step"
+                                    <TextBlock Text="Status &amp; recovery guidance"
                                                FontSize="11"
                                                Foreground="{StaticResource MutedTextBrush}"/>
 
-                                    <TextBlock Text="Configure the local SQL Server connection."
+                                    <TextBlock x:Name="NextStepText"
+                                               Text="Running in safe Dry-Run mode. Click Refresh to check isolated SQL and cloud readiness."
+                                               TextWrapping="Wrap"
                                                FontSize="13"
                                                Margin="0,7,0,18"/>
 

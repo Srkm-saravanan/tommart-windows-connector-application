@@ -5,147 +5,129 @@ using System;
 using System.IO;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Tommart.Sync.Core.Models;
+using Tommart.Sync.Core.Services;
 
 namespace Tommart_windows.Firebase
 {
     public class FirebaseService
     {
-        private readonly FirestoreDb _firestoreDb;
-
+        private readonly FirestoreDb? _firestoreDb;
         private readonly string _projectId;
 
+        public bool IsBlockedByBoundary { get; }
+        public string BoundaryReason { get; } = "";
+        public SyncEnvironmentKind DetectedEnvironment { get; }
 
-        // =====================================================
-        // CONSTRUCTOR
-        // =====================================================
-
-        public FirebaseService()
+        public FirebaseService() : this(new SyncExecutionOptions { Mode = SyncExecutionMode.DryRun })
         {
-            string serviceAccountPath =
-                Path.Combine(
-                    AppContext.BaseDirectory,
-                    "Firebase",
-                    "serviceAccount.json");
+        }
 
+        public FirebaseService(SyncExecutionOptions options)
+        {
+            ArgumentNullException.ThrowIfNull(options);
 
-            if (!File.Exists(serviceAccountPath))
+            string? emulatorHost = Environment.GetEnvironmentVariable("FIRESTORE_EMULATOR_HOST");
+            string serviceAccountPath = Path.Combine(
+                AppContext.BaseDirectory,
+                "Firebase",
+                "serviceAccount.json");
+
+            if (!string.IsNullOrWhiteSpace(emulatorHost))
             {
-                throw new FileNotFoundException(
-                    "Firebase service account file was not found.",
-                    serviceAccountPath);
+                _projectId = Environment.GetEnvironmentVariable("GCLOUD_PROJECT")
+                             ?? ExecutionBoundaryGuard.EmulatorFirebaseProjectId;
+            }
+            else
+            {
+                if (!File.Exists(serviceAccountPath))
+                {
+                    throw new FileNotFoundException(
+                        "Firebase service account file was not found.",
+                        serviceAccountPath);
+                }
+
+                string json = File.ReadAllText(serviceAccountPath);
+                using JsonDocument document = JsonDocument.Parse(json);
+
+                if (!document.RootElement.TryGetProperty("project_id", out JsonElement projectIdElement))
+                {
+                    throw new Exception("The serviceAccount.json file does not contain a project_id.");
+                }
+
+                _projectId = projectIdElement.GetString() ?? "";
             }
 
-
-            string json =
-                File.ReadAllText(
-                    serviceAccountPath);
-
-
-            using JsonDocument document =
-                JsonDocument.Parse(json);
-
-
-            if (!document.RootElement.TryGetProperty(
-                    "project_id",
-                    out JsonElement projectIdElement))
+            if (string.IsNullOrWhiteSpace(_projectId))
             {
-                throw new Exception(
-                    "The serviceAccount.json file does not contain a project_id.");
+                throw new Exception("Firebase Project ID is empty.");
             }
 
+            // Enforce execution boundary BEFORE constructing FirestoreDb or FirebaseApp!
+            BoundaryValidationResult boundary =
+                ExecutionBoundaryGuard.ValidateFirestoreTarget(options, _projectId, emulatorHost);
 
-            _projectId =
-                projectIdElement.GetString() ?? "";
+            DetectedEnvironment = boundary.DetectedEnvironment;
+            BoundaryReason = boundary.Reason;
 
-
-            if (string.IsNullOrWhiteSpace(
-                    _projectId))
+            if (!boundary.IsAllowed)
             {
-                throw new Exception(
-                    "Firebase Project ID is empty.");
+                IsBlockedByBoundary = true;
+                _firestoreDb = null;
+                return;
             }
 
-
-            // =================================================
-            // GOOGLE CREDENTIAL
-            // =================================================
+            if (!string.IsNullOrWhiteSpace(emulatorHost))
+            {
+                _firestoreDb = new FirestoreDbBuilder
+                {
+                    ProjectId = _projectId,
+                    EmulatorDetection = Google.Api.Gax.EmulatorDetection.EmulatorOnly
+                }.Build();
+                return;
+            }
 
 #pragma warning disable CS0618
-
-            GoogleCredential credential =
-                GoogleCredential.FromFile(
-                    serviceAccountPath);
-
+            GoogleCredential credential = GoogleCredential.FromFile(serviceAccountPath);
 #pragma warning restore CS0618
-
-
-            // =================================================
-            // FIREBASE ADMIN
-            // =================================================
 
             if (FirebaseApp.DefaultInstance == null)
             {
-                FirebaseApp.Create(
-                    new AppOptions
-                    {
-                        Credential = credential,
-                        ProjectId = _projectId
-                    });
+                FirebaseApp.Create(new AppOptions
+                {
+                    Credential = credential,
+                    ProjectId = _projectId
+                });
             }
 
-
-            // =================================================
-            // FIRESTORE
-            // =================================================
-
-            _firestoreDb =
-                new FirestoreDbBuilder
-                {
-                    ProjectId = _projectId,
-                    Credential = credential
-                }
-                .Build();
+            _firestoreDb = new FirestoreDbBuilder
+            {
+                ProjectId = _projectId,
+                Credential = credential
+            }.Build();
         }
 
-
-        // =====================================================
-        // GET FIRESTORE
-        // =====================================================
-
-        public FirestoreDb GetFirestore()
+        public FirestoreDb? GetFirestore()
         {
             return _firestoreDb;
         }
-
-
-        // =====================================================
-        // GET PROJECT ID
-        // =====================================================
 
         public string GetProjectId()
         {
             return _projectId;
         }
 
-
-        // =====================================================
-        // TEST FIRESTORE CONNECTION
-        // =====================================================
-
         public async Task<bool> TestConnectionAsync()
         {
+            if (_firestoreDb == null || IsBlockedByBoundary)
+            {
+                return false;
+            }
+
             try
             {
-                CollectionReference config =
-                    _firestoreDb.Collection(
-                        "config");
-
-
-                await config
-                    .Limit(1)
-                    .GetSnapshotAsync();
-
-
+                CollectionReference config = _firestoreDb.Collection("config");
+                await config.Limit(1).GetSnapshotAsync().ConfigureAwait(false);
                 return true;
             }
             catch

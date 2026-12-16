@@ -1,61 +1,43 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
-using System.Text.Json;
+using Tommart.Sync.Core.Services;
 
 namespace Tommart_windows.Services
 {
     public static class SyncStateStore
     {
-        private static readonly object _lock = new object();
+        private static readonly AtomicSyncStateStore _store = new AtomicSyncStateStore();
 
-        private static readonly string _folderPath =
-            Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "ThomasMart");
+        public static string StateFilePath => _store.StateFilePath;
 
-        private static readonly string _stateFilePath =
-            Path.Combine(_folderPath, "sync_state.json");
+        public static SyncStateLoadResult LoadState() => _store.LoadState();
+
+        public static void SaveState(SyncStateSnapshot state) => _store.SaveState(state);
 
         public static Dictionary<string, string> LoadProductHashes()
         {
-            lock (_lock)
+            SyncStateLoadResult result = _store.LoadState();
+            var legacy = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach ((string id, ProductSyncCheckpoint checkpoint) in result.State.Products)
             {
-                try
-                {
-                    if (!File.Exists(_stateFilePath))
-                    {
-                        return new Dictionary<string, string>();
-                    }
-
-                    string json = File.ReadAllText(_stateFilePath);
-
-                    return JsonSerializer.Deserialize<Dictionary<string, string>>(json)
-                           ?? new Dictionary<string, string>();
-                }
-                catch
-                {
-                    return new Dictionary<string, string>();
-                }
+                legacy[id] = checkpoint.SharedCatalogHash;
             }
+            return legacy;
         }
 
-        public static void SaveProductHashes(
-            Dictionary<string, string> hashes)
+        public static void SaveProductHashes(Dictionary<string, string> hashes)
         {
-            lock (_lock)
+            var snapshot = new SyncStateSnapshot();
+            foreach ((string id, string hash) in hashes)
             {
-                Directory.CreateDirectory(_folderPath);
-
-                string json = JsonSerializer.Serialize(
-                    hashes,
-                    new JsonSerializerOptions
-                    {
-                        WriteIndented = true
-                    });
-
-                File.WriteAllText(_stateFilePath, json);
+                snapshot.Products[id] = new ProductSyncCheckpoint
+                {
+                    SqlHash = hash,
+                    SharedCatalogHash = hash,
+                    LastSyncedUtc = DateTimeOffset.UtcNow
+                };
             }
+            _store.SaveState(snapshot);
         }
     }
 }

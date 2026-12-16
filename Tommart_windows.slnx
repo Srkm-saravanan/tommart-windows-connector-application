@@ -6,4 +6,6 @@
   <Project Path="Tommart_windows.csproj">
     <Platform Solution="*|x64" Project="x64" />
   </Project>
+  <Project Path="src/Tommart.Sync.Core/Tommart.Sync.Core.csproj" />
+  <Project Path="tests/Tommart.Sync.Tests/Tommart.Sync.Tests.csproj" />
 </Solution>

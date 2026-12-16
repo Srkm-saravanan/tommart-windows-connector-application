@@ -1,13 +1,17 @@
 using Microsoft.Data.SqlClient;
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Linq;
-using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using Tommart.Sync.Core.Models;
+using Tommart.Sync.Core.Services;
 using Tommart_windows.Models;
 
 namespace Tommart_windows.Data
 {
-    public class DatabaseService
+    public class DatabaseService : ISqlProductRepository
     {
         // =====================================================
         // DATABASE CONNECTION
@@ -20,6 +24,12 @@ namespace Tommart_windows.Data
     "Password=123;" +
     "TrustServerCertificate=True;";
 
+
+        public string GetTargetDatabaseName()
+        {
+            var builder = new SqlConnectionStringBuilder(_connectionString);
+            return builder.InitialCatalog ?? "";
+        }
 
         // =====================================================
         // TEST CONNECTION
@@ -38,8 +48,7 @@ namespace Tommart_windows.Data
 
                 message =
                     "SQL Server connection successful!\n\n" +
-                    "Server: OBITOPC\\SQLEXPRESS\n" +
-                    "Database: THOMAS_TRADERS\n" +
+                    $"Database: {GetTargetDatabaseName()}\n" +
                     "Status: Connected";
 
                 return true;
@@ -51,7 +60,7 @@ namespace Tommart_windows.Data
                     "Error Number: " +
                     ex.Number +
                     "\n\n" +
-                    ex.Message;
+                    LogSanitizer.Sanitize(ex.Message);
 
                 return false;
             }
@@ -59,7 +68,7 @@ namespace Tommart_windows.Data
             {
                 message =
                     "Unexpected database error.\n\n" +
-                    ex.Message;
+                    LogSanitizer.Sanitize(ex.Message);
 
                 return false;
             }
@@ -582,405 +591,377 @@ namespace Tommart_windows.Data
 
 
         // =====================================================
-        // UPDATE PRODUCT FROM SYNCHRONIZATION
+        // SAFE REPOSITORY & TARGETED READ/UPDATE (PHASE 8C.1)
         // =====================================================
-        //
-        // This method is intentionally kept separate from the
-        // general UpdateProduct method because the bidirectional
-        // synchronization engine calls this method explicitly.
-        // It uses ProId as the stable product key and updates
-        // every ProductModel field in SQL Server.
+        // Automated DELETE FROM dbo.Product and unsafe 58-column
+        // INSERT/UPDATE methods are removed in Phase 8C.1.
         // =====================================================
 
-        public bool UpdateProductFromSynchronization(
-            ProductModel product)
+        public async Task<SqlCatalogSnapshot> GetCatalogSnapshotAsync(
+            CancellationToken cancellationToken)
         {
-            if (product == null)
-            {
-                throw new ArgumentNullException(
-                    nameof(product));
-            }
-
-            return UpdateProduct(product);
+            return await Task.Run(
+                () => ReadVerifiedSnapshot(cancellationToken),
+                cancellationToken).ConfigureAwait(false);
         }
 
-
-        // =====================================================
-        // UPDATE PRODUCT FROM FIRESTORE
-        // =====================================================
-
-        public bool UpdateProduct(
-            ProductModel product)
+        private SqlCatalogSnapshot ReadVerifiedSnapshot(CancellationToken cancellationToken)
         {
-            if (product == null)
+            const string countSql = "SELECT COUNT(*) FROM dbo.Product;";
+            const string dataSql = @"
+                SELECT
+                    ProGId, ProId, ProCodeInt, ProCodeStr, ProName, ProLName, ProPrnName, ProSName, ProHSN,
+                    ProStGrpId, ProGrpId, ProDeptId, ProTaxGrpId, ProFloorId, ProSupId, ProSecId, ProUnitId,
+                    ProUnit, ProUnitPer, ProAllowMeter, ProAllowBrand, ProAllowPattern, ProAllowStyle,
+                    ProAllowSize, ProAllowColor, ProAllowFromToSize, ProActive, ProQtyDecimal,
+                    ProMinStock, ProTax, ProMRP, ProPurRate, ProWRate, ProSRate, ProCuRate,
+                    ProWDiscPer, ProSDiscPer, ProCuDiscPer, ProSLess, ProIsParentStGrp,
+                    ProCGSTPer, ProSGSTPer, ProIGSTPer, ProBarcode, ProCases, ProACost, ProWebRate,
+                    ProWeighScale, ProIngrediants, ProActiveStock, ProAllowDisc, ProIsPack,
+                    ProCess, ProSize, ProBoxQty, ProIsToken, ProIsCalcGiftVoucher, ProDesignNo
+                FROM dbo.Product
+                ORDER BY ProId;
+            ";
+
+            var products = new List<ProductModel>();
+            int expectedCount = 0;
+
+            try
             {
-                throw new ArgumentNullException(
-                    nameof(product));
+                using var connection = new SqlConnection(_connectionString);
+                connection.Open();
+
+                using var transaction = connection.BeginTransaction(IsolationLevel.RepeatableRead);
+
+                using (var countCmd = new SqlCommand(countSql, connection, transaction))
+                {
+                    expectedCount = Convert.ToInt32(countCmd.ExecuteScalar());
+                }
+
+                using (var dataCmd = new SqlCommand(dataSql, connection, transaction))
+                using (SqlDataReader reader = dataCmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        if (cancellationToken.IsCancellationRequested)
+                        {
+                            return new SqlCatalogSnapshot
+                            {
+                                Products = products,
+                                IsComplete = false,
+                                WasTruncated = true,
+                                ExpectedRowCount = expectedCount,
+                                IncompleteReason = "SQL snapshot read was cancelled before reaching EOF."
+                            };
+                        }
+
+                        products.Add(MapReaderToProduct(reader));
+                    }
+                }
+
+                transaction.Commit();
+
+                if (products.Count != expectedCount)
+                {
+                    return new SqlCatalogSnapshot
+                    {
+                        Products = products,
+                        IsComplete = false,
+                        WasTruncated = true,
+                        ExpectedRowCount = expectedCount,
+                        IncompleteReason = $"SQL snapshot row count mismatch (expected {expectedCount}, read {products.Count})."
+                    };
+                }
+
+                return new SqlCatalogSnapshot
+                {
+                    Products = products,
+                    IsComplete = true,
+                    WasTruncated = false,
+                    ExpectedRowCount = expectedCount
+                };
+            }
+            catch (Exception ex)
+            {
+                return new SqlCatalogSnapshot
+                {
+                    Products = products,
+                    IsComplete = false,
+                    WasTruncated = true,
+                    ExpectedRowCount = expectedCount > 0 ? expectedCount : null,
+                    IncompleteReason = "SQL snapshot failed: " + LogSanitizer.Sanitize(ex.Message)
+                };
+            }
+        }
+
+        private static ProductModel MapReaderToProduct(SqlDataReader reader) =>
+            new ProductModel
+            {
+                ProGId = GetInt(reader, "ProGId"),
+                ProId = GetInt(reader, "ProId"),
+                ProCodeInt = GetInt(reader, "ProCodeInt"),
+                ProCodeStr = GetString(reader, "ProCodeStr"),
+                ProName = GetString(reader, "ProName"),
+                ProLName = GetString(reader, "ProLName"),
+                ProPrnName = GetString(reader, "ProPrnName"),
+                ProSName = GetString(reader, "ProSName"),
+                ProHSN = GetString(reader, "ProHSN"),
+                ProStGrpId = GetInt(reader, "ProStGrpId"),
+                ProGrpId = GetInt(reader, "ProGrpId"),
+                ProDeptId = GetInt(reader, "ProDeptId"),
+                ProTaxGrpId = GetInt(reader, "ProTaxGrpId"),
+                ProFloorId = GetInt(reader, "ProFloorId"),
+                ProSupId = GetInt(reader, "ProSupId"),
+                ProSecId = GetInt(reader, "ProSecId"),
+                ProUnitId = GetInt(reader, "ProUnitId"),
+                ProUnit = GetString(reader, "ProUnit"),
+                ProUnitPer = GetDecimal(reader, "ProUnitPer"),
+                ProAllowMeter = GetBool(reader, "ProAllowMeter"),
+                ProAllowBrand = GetBool(reader, "ProAllowBrand"),
+                ProAllowPattern = GetBool(reader, "ProAllowPattern"),
+                ProAllowStyle = GetBool(reader, "ProAllowStyle"),
+                ProAllowSize = GetBool(reader, "ProAllowSize"),
+                ProAllowColor = GetBool(reader, "ProAllowColor"),
+                ProAllowFromToSize = GetBool(reader, "ProAllowFromToSize"),
+                ProActive = GetBool(reader, "ProActive"),
+                ProQtyDecimal = GetInt(reader, "ProQtyDecimal"),
+                ProMinStock = GetDecimal(reader, "ProMinStock"),
+                ProTax = GetDecimal(reader, "ProTax"),
+                ProMRP = GetDecimal(reader, "ProMRP"),
+                ProPurRate = GetDecimal(reader, "ProPurRate"),
+                ProWRate = GetDecimal(reader, "ProWRate"),
+                ProSRate = GetDecimal(reader, "ProSRate"),
+                ProCuRate = GetDecimal(reader, "ProCuRate"),
+                ProWDiscPer = GetDecimal(reader, "ProWDiscPer"),
+                ProSDiscPer = GetDecimal(reader, "ProSDiscPer"),
+                ProCuDiscPer = GetDecimal(reader, "ProCuDiscPer"),
+                ProSLess = GetDecimal(reader, "ProSLess"),
+                ProIsParentStGrp = GetBool(reader, "ProIsParentStGrp"),
+                ProCGSTPer = GetDecimal(reader, "ProCGSTPer"),
+                ProSGSTPer = GetDecimal(reader, "ProSGSTPer"),
+                ProIGSTPer = GetDecimal(reader, "ProIGSTPer"),
+                ProBarcode = GetString(reader, "ProBarcode"),
+                ProCases = GetDecimal(reader, "ProCases"),
+                ProACost = GetDecimal(reader, "ProACost"),
+                ProWebRate = GetDecimal(reader, "ProWebRate"),
+                ProWeighScale = GetBool(reader, "ProWeighScale"),
+                ProIngrediants = GetString(reader, "ProIngrediants"),
+                ProActiveStock = GetBool(reader, "ProActiveStock"),
+                ProAllowDisc = GetBool(reader, "ProAllowDisc"),
+                ProIsPack = GetBool(reader, "ProIsPack"),
+                ProCess = GetDecimal(reader, "ProCess"),
+                ProSize = GetDecimal(reader, "ProSize"),
+                ProBoxQty = GetDecimal(reader, "ProBoxQty"),
+                ProIsToken = GetBool(reader, "ProIsToken"),
+                ProIsCalcGiftVoucher = GetBool(reader, "ProIsCalcGiftVoucher"),
+                ProDesignNo = GetString(reader, "ProDesignNo")
+            };
+
+        public async Task<int> GetProductCountAsync(
+            CancellationToken cancellationToken)
+        {
+            return await Task.Run(
+                GetProductCount,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        public async Task<ProductModel?> GetProductByIdAsync(
+            int proId,
+            CancellationToken cancellationToken)
+        {
+            return await Task.Run(
+                () => GetProductById(proId),
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        public ProductModel? GetProductById(int proId)
+        {
+            if (proId <= 0)
+            {
+                return null;
             }
 
+            const string sql = @"
+                SELECT
+                    ProGId,
+                    ProId,
+                    ProCodeInt,
+                    ProCodeStr,
+                    ProName,
+                    ProLName,
+                    ProPrnName,
+                    ProSName,
+                    ProHSN,
+                    ProStGrpId,
+                    ProGrpId,
+                    ProDeptId,
+                    ProTaxGrpId,
+                    ProFloorId,
+                    ProSupId,
+                    ProSecId,
+                    ProUnitId,
+                    ProUnit,
+                    ProUnitPer,
+                    ProAllowMeter,
+                    ProAllowBrand,
+                    ProAllowPattern,
+                    ProAllowStyle,
+                    ProAllowSize,
+                    ProAllowColor,
+                    ProAllowFromToSize,
+                    ProActive,
+                    ProQtyDecimal,
+                    ProMinStock,
+                    ProTax,
+                    ProMRP,
+                    ProPurRate,
+                    ProWRate,
+                    ProSRate,
+                    ProCuRate,
+                    ProWDiscPer,
+                    ProSDiscPer,
+                    ProCuDiscPer,
+                    ProSLess,
+                    ProIsParentStGrp,
+                    ProCGSTPer,
+                    ProSGSTPer,
+                    ProIGSTPer,
+                    ProBarcode,
+                    ProCases,
+                    ProACost,
+                    ProWebRate,
+                    ProWeighScale,
+                    ProIngrediants,
+                    ProActiveStock,
+                    ProAllowDisc,
+                    ProIsPack,
+                    ProCess,
+                    ProSize,
+                    ProBoxQty,
+                    ProIsToken,
+                    ProIsCalcGiftVoucher,
+                    ProDesignNo
+                FROM dbo.Product
+                WHERE ProId = @ProId;
+            ";
+
+            using SqlConnection connection = new SqlConnection(_connectionString);
+            using SqlCommand command = new SqlCommand(sql, connection);
+            command.Parameters.Add("@ProId", SqlDbType.Int).Value = proId;
+
+            connection.Open();
+            using SqlDataReader reader = command.ExecuteReader();
+            if (!reader.Read())
+            {
+                return null;
+            }
+
+            return new ProductModel
+            {
+                ProGId = GetInt(reader, "ProGId"),
+                ProId = GetInt(reader, "ProId"),
+                ProCodeInt = GetInt(reader, "ProCodeInt"),
+                ProCodeStr = GetString(reader, "ProCodeStr"),
+                ProName = GetString(reader, "ProName"),
+                ProLName = GetString(reader, "ProLName"),
+                ProPrnName = GetString(reader, "ProPrnName"),
+                ProSName = GetString(reader, "ProSName"),
+                ProHSN = GetString(reader, "ProHSN"),
+                ProStGrpId = GetInt(reader, "ProStGrpId"),
+                ProGrpId = GetInt(reader, "ProGrpId"),
+                ProDeptId = GetInt(reader, "ProDeptId"),
+                ProTaxGrpId = GetInt(reader, "ProTaxGrpId"),
+                ProFloorId = GetInt(reader, "ProFloorId"),
+                ProSupId = GetInt(reader, "ProSupId"),
+                ProSecId = GetInt(reader, "ProSecId"),
+                ProUnitId = GetInt(reader, "ProUnitId"),
+                ProUnit = GetString(reader, "ProUnit"),
+                ProUnitPer = GetDecimal(reader, "ProUnitPer"),
+                ProAllowMeter = GetBool(reader, "ProAllowMeter"),
+                ProAllowBrand = GetBool(reader, "ProAllowBrand"),
+                ProAllowPattern = GetBool(reader, "ProAllowPattern"),
+                ProAllowStyle = GetBool(reader, "ProAllowStyle"),
+                ProAllowSize = GetBool(reader, "ProAllowSize"),
+                ProAllowColor = GetBool(reader, "ProAllowColor"),
+                ProAllowFromToSize = GetBool(reader, "ProAllowFromToSize"),
+                ProActive = GetBool(reader, "ProActive"),
+                ProQtyDecimal = GetInt(reader, "ProQtyDecimal"),
+                ProMinStock = GetDecimal(reader, "ProMinStock"),
+                ProTax = GetDecimal(reader, "ProTax"),
+                ProMRP = GetDecimal(reader, "ProMRP"),
+                ProPurRate = GetDecimal(reader, "ProPurRate"),
+                ProWRate = GetDecimal(reader, "ProWRate"),
+                ProSRate = GetDecimal(reader, "ProSRate"),
+                ProCuRate = GetDecimal(reader, "ProCuRate"),
+                ProWDiscPer = GetDecimal(reader, "ProWDiscPer"),
+                ProSDiscPer = GetDecimal(reader, "ProSDiscPer"),
+                ProCuDiscPer = GetDecimal(reader, "ProCuDiscPer"),
+                ProSLess = GetDecimal(reader, "ProSLess"),
+                ProIsParentStGrp = GetBool(reader, "ProIsParentStGrp"),
+                ProCGSTPer = GetDecimal(reader, "ProCGSTPer"),
+                ProSGSTPer = GetDecimal(reader, "ProSGSTPer"),
+                ProIGSTPer = GetDecimal(reader, "ProIGSTPer"),
+                ProBarcode = GetString(reader, "ProBarcode"),
+                ProCases = GetDecimal(reader, "ProCases"),
+                ProACost = GetDecimal(reader, "ProACost"),
+                ProWebRate = GetDecimal(reader, "ProWebRate"),
+                ProWeighScale = GetBool(reader, "ProWeighScale"),
+                ProIngrediants = GetString(reader, "ProIngrediants"),
+                ProActiveStock = GetBool(reader, "ProActiveStock"),
+                ProAllowDisc = GetBool(reader, "ProAllowDisc"),
+                ProIsPack = GetBool(reader, "ProIsPack"),
+                ProCess = GetDecimal(reader, "ProCess"),
+                ProSize = GetDecimal(reader, "ProSize"),
+                ProBoxQty = GetDecimal(reader, "ProBoxQty"),
+                ProIsToken = GetBool(reader, "ProIsToken"),
+                ProIsCalcGiftVoucher = GetBool(reader, "ProIsCalcGiftVoucher"),
+                ProDesignNo = GetString(reader, "ProDesignNo")
+            };
+        }
+
+        public async Task<bool> UpdateSharedProductFieldsAsync(
+            SharedSqlUpdatePatch patch,
+            CancellationToken cancellationToken)
+        {
+            if (patch == null)
+            {
+                throw new ArgumentNullException(nameof(patch));
+            }
+
+            if (patch.ProId <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(patch), "ProId must be positive.");
+            }
 
             const string sql = @"
                 UPDATE dbo.Product
                 SET
-                    ProGId = @ProGId,
-                    ProCodeInt = @ProCodeInt,
-                    ProCodeStr = @ProCodeStr,
-
                     ProName = @ProName,
                     ProLName = @ProLName,
-                    ProPrnName = @ProPrnName,
                     ProSName = @ProSName,
-                    ProHSN = @ProHSN,
-
-                    ProStGrpId = @ProStGrpId,
-                    ProGrpId = @ProGrpId,
-                    ProDeptId = @ProDeptId,
-                    ProTaxGrpId = @ProTaxGrpId,
-                    ProFloorId = @ProFloorId,
-                    ProSupId = @ProSupId,
-                    ProSecId = @ProSecId,
-                    ProUnitId = @ProUnitId,
-
-                    ProUnit = @ProUnit,
-                    ProUnitPer = @ProUnitPer,
-
-                    ProAllowMeter = @ProAllowMeter,
-                    ProAllowBrand = @ProAllowBrand,
-                    ProAllowPattern = @ProAllowPattern,
-                    ProAllowStyle = @ProAllowStyle,
-                    ProAllowSize = @ProAllowSize,
-                    ProAllowColor = @ProAllowColor,
-                    ProAllowFromToSize = @ProAllowFromToSize,
-
-                    ProActive = @ProActive,
-                    ProQtyDecimal = @ProQtyDecimal,
-
-                    ProMinStock = @ProMinStock,
-                    ProTax = @ProTax,
-                    ProMRP = @ProMRP,
-                    ProPurRate = @ProPurRate,
-                    ProWRate = @ProWRate,
-                    ProSRate = @ProSRate,
-                    ProCuRate = @ProCuRate,
-
-                    ProWDiscPer = @ProWDiscPer,
-                    ProSDiscPer = @ProSDiscPer,
-                    ProCuDiscPer = @ProCuDiscPer,
-
-                    ProSLess = @ProSLess,
-
-                    ProIsParentStGrp = @ProIsParentStGrp,
-
-                    ProCGSTPer = @ProCGSTPer,
-                    ProSGSTPer = @ProSGSTPer,
-                    ProIGSTPer = @ProIGSTPer,
-
-                    ProBarcode = @ProBarcode,
-
-                    ProCases = @ProCases,
-                    ProACost = @ProACost,
-                    ProWebRate = @ProWebRate,
-
-                    ProWeighScale = @ProWeighScale,
-
-                    ProIngrediants = @ProIngrediants,
-
-                    ProActiveStock = @ProActiveStock,
-
-                    ProAllowDisc = @ProAllowDisc,
-                    ProIsPack = @ProIsPack,
-
-                    ProCess = @ProCess,
-                    ProSize = @ProSize,
-                    ProBoxQty = @ProBoxQty,
-
-                    ProIsToken = @ProIsToken,
-                    ProIsCalcGiftVoucher = @ProIsCalcGiftVoucher,
-
-                    ProDesignNo = @ProDesignNo
-
+                    ProPrnName = @ProPrnName,
+                    ProWebRate = @ProWebRate
                 WHERE ProId = @ProId;
             ";
 
-
-            using SqlConnection connection =
-                new SqlConnection(
-                    _connectionString);
-
-            using SqlCommand command =
-                new SqlCommand(
-                    sql,
-                    connection);
-
-
-            // =================================================
-            // PARAMETERS
-            // =================================================
-
-            command.Parameters.AddWithValue(
-                "@ProId",
-                product.ProId);
-
-            command.Parameters.AddWithValue(
-                "@ProGId",
-                product.ProGId);
-
-            command.Parameters.AddWithValue(
-                "@ProCodeInt",
-                product.ProCodeInt);
-
-            command.Parameters.AddWithValue(
-                "@ProCodeStr",
-                product.ProCodeStr ?? "");
-
-            command.Parameters.AddWithValue(
-                "@ProName",
-                product.ProName ?? "");
-
-            command.Parameters.AddWithValue(
-                "@ProLName",
-                product.ProLName ?? "");
-
-            command.Parameters.AddWithValue(
-                "@ProPrnName",
-                product.ProPrnName ?? "");
-
-            command.Parameters.AddWithValue(
-                "@ProSName",
-                product.ProSName ?? "");
-
-            command.Parameters.AddWithValue(
-                "@ProHSN",
-                product.ProHSN ?? "");
-
-
-            command.Parameters.AddWithValue(
-                "@ProStGrpId",
-                product.ProStGrpId);
-
-            command.Parameters.AddWithValue(
-                "@ProGrpId",
-                product.ProGrpId);
-
-            command.Parameters.AddWithValue(
-                "@ProDeptId",
-                product.ProDeptId);
-
-            command.Parameters.AddWithValue(
-                "@ProTaxGrpId",
-                product.ProTaxGrpId);
-
-            command.Parameters.AddWithValue(
-                "@ProFloorId",
-                product.ProFloorId);
-
-            command.Parameters.AddWithValue(
-                "@ProSupId",
-                product.ProSupId);
-
-            command.Parameters.AddWithValue(
-                "@ProSecId",
-                product.ProSecId);
-
-            command.Parameters.AddWithValue(
-                "@ProUnitId",
-                product.ProUnitId);
-
-
-            command.Parameters.AddWithValue(
-                "@ProUnit",
-                product.ProUnit ?? "");
-
-            command.Parameters.AddWithValue(
-                "@ProUnitPer",
-                product.ProUnitPer);
-
-
-            command.Parameters.AddWithValue(
-                "@ProAllowMeter",
-                product.ProAllowMeter);
-
-            command.Parameters.AddWithValue(
-                "@ProAllowBrand",
-                product.ProAllowBrand);
-
-            command.Parameters.AddWithValue(
-                "@ProAllowPattern",
-                product.ProAllowPattern);
-
-            command.Parameters.AddWithValue(
-                "@ProAllowStyle",
-                product.ProAllowStyle);
-
-            command.Parameters.AddWithValue(
-                "@ProAllowSize",
-                product.ProAllowSize);
-
-            command.Parameters.AddWithValue(
-                "@ProAllowColor",
-                product.ProAllowColor);
-
-            command.Parameters.AddWithValue(
-                "@ProAllowFromToSize",
-                product.ProAllowFromToSize);
-
-
-            command.Parameters.AddWithValue(
-                "@ProActive",
-                product.ProActive);
-
-            command.Parameters.AddWithValue(
-                "@ProQtyDecimal",
-                product.ProQtyDecimal);
-
-
-            command.Parameters.AddWithValue(
-                "@ProMinStock",
-                product.ProMinStock);
-
-            command.Parameters.AddWithValue(
-                "@ProTax",
-                product.ProTax);
-
-            command.Parameters.AddWithValue(
-                "@ProMRP",
-                product.ProMRP);
-
-            command.Parameters.AddWithValue(
-                "@ProPurRate",
-                product.ProPurRate);
-
-            command.Parameters.AddWithValue(
-                "@ProWRate",
-                product.ProWRate);
-
-            command.Parameters.AddWithValue(
-                "@ProSRate",
-                product.ProSRate);
-
-            command.Parameters.AddWithValue(
-                "@ProCuRate",
-                product.ProCuRate);
-
-
-            command.Parameters.AddWithValue(
-                "@ProWDiscPer",
-                product.ProWDiscPer);
-
-            command.Parameters.AddWithValue(
-                "@ProSDiscPer",
-                product.ProSDiscPer);
-
-            command.Parameters.AddWithValue(
-                "@ProCuDiscPer",
-                product.ProCuDiscPer);
-
-
-            command.Parameters.AddWithValue(
-                "@ProSLess",
-                product.ProSLess);
-
-
-            command.Parameters.AddWithValue(
-                "@ProIsParentStGrp",
-                product.ProIsParentStGrp);
-
-
-            command.Parameters.AddWithValue(
-                "@ProCGSTPer",
-                product.ProCGSTPer);
-
-            command.Parameters.AddWithValue(
-                "@ProSGSTPer",
-                product.ProSGSTPer);
-
-            command.Parameters.AddWithValue(
-                "@ProIGSTPer",
-                product.ProIGSTPer);
-
-
-            command.Parameters.AddWithValue(
-                "@ProBarcode",
-                product.ProBarcode ?? "");
-
-
-            command.Parameters.AddWithValue(
-                "@ProCases",
-                product.ProCases);
-
-            command.Parameters.AddWithValue(
-                "@ProACost",
-                product.ProACost);
-
-            command.Parameters.AddWithValue(
-                "@ProWebRate",
-                product.ProWebRate);
-
-
-            command.Parameters.AddWithValue(
-                "@ProWeighScale",
-                product.ProWeighScale);
-
-
-            command.Parameters.AddWithValue(
-                "@ProIngrediants",
-                product.ProIngrediants ?? "");
-
-
-            command.Parameters.AddWithValue(
-                "@ProActiveStock",
-                product.ProActiveStock);
-
-
-            command.Parameters.AddWithValue(
-                "@ProAllowDisc",
-                product.ProAllowDisc);
-
-            command.Parameters.AddWithValue(
-                "@ProIsPack",
-                product.ProIsPack);
-
-
-            command.Parameters.AddWithValue(
-                "@ProCess",
-                product.ProCess);
-
-            command.Parameters.AddWithValue(
-                "@ProSize",
-                product.ProSize);
-
-            command.Parameters.AddWithValue(
-                "@ProBoxQty",
-                product.ProBoxQty);
-
-
-            command.Parameters.AddWithValue(
-                "@ProIsToken",
-                product.ProIsToken);
-
-            command.Parameters.AddWithValue(
-                "@ProIsCalcGiftVoucher",
-                product.ProIsCalcGiftVoucher);
-
-
-            command.Parameters.AddWithValue(
-                "@ProDesignNo",
-                product.ProDesignNo ?? "");
-
-
-            // =================================================
-            // EXECUTE
-            // =================================================
-
-            connection.Open();
-
-            int rowsAffected =
-                command.ExecuteNonQuery();
-
-
+            using SqlConnection connection = new SqlConnection(_connectionString);
+            using SqlCommand command = new SqlCommand(sql, connection);
+
+            command.Parameters.Add("@ProId", SqlDbType.Int).Value = patch.ProId;
+            command.Parameters.Add("@ProName", SqlDbType.NVarChar, 200).Value = patch.ProName ?? "";
+            command.Parameters.Add("@ProLName", SqlDbType.NVarChar, 200).Value = patch.ProLName ?? "";
+            command.Parameters.Add("@ProSName", SqlDbType.NVarChar, 200).Value = patch.ProSName ?? "";
+            command.Parameters.Add("@ProPrnName", SqlDbType.NVarChar, 200).Value = patch.ProPrnName ?? "";
+
+            SqlParameter webRateParam = command.Parameters.Add("@ProWebRate", SqlDbType.Decimal);
+            webRateParam.Precision = 18;
+            webRateParam.Scale = 2;
+            webRateParam.Value = patch.ProWebRate;
+
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            int rowsAffected = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             return rowsAffected > 0;
         }
-
 
         // =====================================================
         // STRING
@@ -1041,92 +1022,6 @@ namespace Tommart_windows.Data
 
             return Convert.ToDecimal(
                 value);
-        }
-
-
-        // =====================================================
-        // GET PRODUCT BY ID FOR SYNCHRONIZATION
-        // =====================================================
-
-        public ProductModel? GetProductById(int proId)
-        {
-            return GetProductsForSynchronization()
-                .FirstOrDefault(p => p.ProId == proId);
-        }
-
-
-        // =====================================================
-        // UPSERT PRODUCT FROM SYNCHRONIZATION
-        // =====================================================
-
-        public bool UpsertProductFromSynchronization(ProductModel product)
-        {
-            if (product == null)
-            {
-                throw new ArgumentNullException(nameof(product));
-            }
-
-            ProductModel? existing = GetProductById(product.ProId);
-
-            if (existing != null)
-            {
-                return UpdateProductFromSynchronization(product);
-            }
-
-            PropertyInfo[] properties =
-                typeof(ProductModel).GetProperties();
-
-            string columns =
-                string.Join(",", properties.Select(p => $"[{p.Name}]"));
-
-            string parameters =
-                string.Join(",", properties.Select(p => $"@{p.Name}"));
-
-            string sql =
-                $"INSERT INTO dbo.Product ({columns}) VALUES ({parameters});";
-
-            using SqlConnection connection =
-                new SqlConnection(_connectionString);
-
-            using SqlCommand command =
-                new SqlCommand(sql, connection);
-
-            foreach (PropertyInfo property in properties)
-            {
-                object? value = property.GetValue(product);
-                command.Parameters.AddWithValue(
-                    "@" + property.Name,
-                    value ?? DBNull.Value);
-            }
-
-            connection.Open();
-
-            return command.ExecuteNonQuery() > 0;
-        }
-
-
-        // =====================================================
-        // DELETE PRODUCT FROM SYNCHRONIZATION
-        // =====================================================
-
-        public bool DeleteProductFromSynchronization(int proId)
-        {
-            const string sql = @"
-                DELETE FROM dbo.Product
-                WHERE ProId = @ProId;
-            ";
-
-            using SqlConnection connection =
-                new SqlConnection(_connectionString);
-
-            using SqlCommand command =
-                new SqlCommand(sql, connection);
-
-            command.Parameters.AddWithValue("@ProId", proId);
-
-            connection.Open();
-
-            return command.ExecuteNonQuery() > 0;
         }
 
 
